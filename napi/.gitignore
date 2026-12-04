@@ -1,0 +1,7 @@
+target/
+node_modules/
+*.node
+index.js
+index.d.ts
+Cargo.lock
+bun.lock
