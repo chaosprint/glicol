@@ -1,0 +1,38 @@
+{
+  "name": "glicol-napi",
+  "version": "0.14.0-dev",
+  "description": "Native N-API bindings for the Glicol synth & music engine (Bun & Node.js)",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "*.node"
+  ],
+  "napi": {
+    "name": "glicol-napi",
+    "triples": {
+      "defaults": false,
+      "additional": [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "build:debug": "napi build --platform",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^2.18.4",
+    "@types/bun": "latest"
+  },
+  "engines": {
+    "node": ">= 16"
+  },
+  "license": "MIT"
+}
