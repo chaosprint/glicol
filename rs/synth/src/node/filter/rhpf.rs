@@ -4,7 +4,6 @@ use hashbrown::HashMap;
 pub struct ResonantHighPassFilter {
     cutoff: f32,
     q: f32,
-    x0: f32,
     x1: f32,
     x2: f32,
     y1: f32,
@@ -24,7 +23,6 @@ impl ResonantHighPassFilter {
         Self {
             cutoff: 20.,
             q: 1.0,
-            x0: 0.,
             x1: 0.,
             x2: 0.,
             y1: 0.,
@@ -62,8 +60,7 @@ impl<const N: usize> Node<N> for ResonantHighPassFilter {
                 let b1 = -2.0 * gama;
                 let b2 = 2.0 * beta;
                 for (out, x0) in output[0].iter_mut().zip(main_input.buffers()[0].iter()) {
-                    let y =
-                        a0 * self.x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
+                    let y = a0 * *x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
                     *out = y;
                     self.x2 = self.x1;
                     self.x1 = *x0;
@@ -87,8 +84,7 @@ impl<const N: usize> Node<N> for ResonantHighPassFilter {
                 let b2 = 2.0 * beta;
 
                 for (out, x0) in output[0].iter_mut().zip(main_input.buffers()[0].iter()) {
-                    let y =
-                        a0 * self.x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
+                    let y = a0 * *x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
                     *out = y;
                     self.x2 = self.x1;
                     self.x1 = *x0;
@@ -115,5 +111,77 @@ impl<const N: usize> Node<N> for ResonantHighPassFilter {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rhpf_rejects_dc_and_passes_nyquist() {
+        let mut hpf = ResonantHighPassFilter::new().sr(44100).cutoff(200.0).q(0.707);
+
+        // Constant DC input must decay toward 0 without blowing up
+        let dc_buf = [Buffer::<128>::from([1.0; 128])];
+        let mut out = [Buffer::<128>::SILENT];
+        for _ in 0..200 {
+            let mut inputs = HashMap::new();
+            inputs.insert(0, Input::new(&dc_buf, 1));
+            hpf.process(&mut inputs, &mut out);
+            for &s in out[0].iter() {
+                assert!(s.is_finite() && s.abs() < 2.0, "HPF blew up on DC: {s}");
+            }
+        }
+        assert!(
+            out[0][127].abs() < 1e-3,
+            "HPF should reject DC, got {}",
+            out[0][127]
+        );
+
+        // Alternating +1/-1 (Nyquist) should pass at ~unity gain
+        let mut hpf_nyq = ResonantHighPassFilter::new().sr(44100).cutoff(200.0).q(0.707);
+        let mut alt = [0.0f32; 128];
+        for (i, s) in alt.iter_mut().enumerate() {
+            *s = if i % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        let nyq_buf = [Buffer::<128>::from(alt)];
+        for _ in 0..20 {
+            let mut inputs = HashMap::new();
+            inputs.insert(0, Input::new(&nyq_buf, 1));
+            hpf_nyq.process(&mut inputs, &mut out);
+        }
+        assert!(
+            (out[0][126] - 1.0).abs() < 1e-2 && (out[0][127] + 1.0).abs() < 1e-2,
+            "HPF should pass Nyquist at unity gain, got {}, {}",
+            out[0][126],
+            out[0][127]
+        );
+    }
+
+    #[test]
+    fn rhpf_modulated_cutoff_rejects_dc() {
+        let mut hpf = ResonantHighPassFilter::new().sr(44100).q(0.707);
+        <ResonantHighPassFilter as Node<128>>::send_msg(&mut hpf, Message::Index(0));
+        <ResonantHighPassFilter as Node<128>>::send_msg(&mut hpf, Message::Index(1));
+
+        let dc_buf = [Buffer::<128>::from([1.0; 128])];
+        let cut_buf = [Buffer::<128>::from([200.0; 128])];
+        let mut out = [Buffer::<128>::SILENT];
+
+        for _ in 0..200 {
+            let mut inputs = HashMap::new();
+            inputs.insert(0, Input::new(&dc_buf, 1));
+            inputs.insert(1, Input::new(&cut_buf, 1));
+            hpf.process(&mut inputs, &mut out);
+            for &s in out[0].iter() {
+                assert!(s.is_finite() && s.abs() < 2.0, "Modulated HPF blew up: {s}");
+            }
+        }
+        assert!(
+            out[0][127].abs() < 1e-3,
+            "Modulated HPF should reject DC, got {}",
+            out[0][127]
+        );
     }
 }

@@ -9,7 +9,6 @@ pub struct ResonantLowPassFilter {
     sr: usize,
     cutoff: f32,
     q: f32,
-    x0: f32,
     x1: f32,
     x2: f32,
     y1: f32,
@@ -35,7 +34,6 @@ impl ResonantLowPassFilter {
             step: 0,
             cutoff: 20.,
             q: 1.0,
-            x0: 0.,
             x1: 0.,
             x2: 0.,
             y1: 0.,
@@ -107,8 +105,7 @@ impl<const N: usize> Node<N> for ResonantLowPassFilter {
                     let b1 = -2.0 * gama;
                     let b2 = 2.0 * beta;
 
-                    let y =
-                        a0 * self.x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
+                    let y = a0 * *x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
 
                     *out = y;
                     self.x2 = self.x1;
@@ -133,8 +130,7 @@ impl<const N: usize> Node<N> for ResonantLowPassFilter {
                 let b2 = 2.0 * beta;
 
                 for (out, x0) in output[0].iter_mut().zip(main_input.buffers()[0].iter()) {
-                    let y =
-                        a0 * self.x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
+                    let y = a0 * *x0 + a1 * self.x1 + a2 * self.x2 - b1 * self.y1 - b2 * self.y2;
                     *out = y;
                     self.x2 = self.x1;
                     self.x1 = *x0;
@@ -171,5 +167,70 @@ impl<const N: usize> Node<N> for ResonantLowPassFilter {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rlpf_passes_dc_at_unity_and_rejects_nyquist() {
+        let mut lpf = ResonantLowPassFilter::new().sr(44100).cutoff(1000.0).q(0.707);
+
+        // Constant DC input should settle to unity (1.0)
+        let dc_buf = [Buffer::<128>::from([1.0; 128])];
+        let mut out = [Buffer::<128>::SILENT];
+        for _ in 0..100 {
+            let mut inputs = HashMap::new();
+            inputs.insert(0, Input::new(&dc_buf, 1));
+            lpf.process(&mut inputs, &mut out);
+        }
+        assert!(
+            (out[0][127] - 1.0).abs() < 1e-3,
+            "LPF should pass DC at unity gain, got {}",
+            out[0][127]
+        );
+
+        // Alternating +1/-1 (Nyquist) should be rejected toward 0.0
+        let mut lpf_nyq = ResonantLowPassFilter::new().sr(44100).cutoff(1000.0).q(0.707);
+        let mut alt = [0.0f32; 128];
+        for (i, s) in alt.iter_mut().enumerate() {
+            *s = if i % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        let nyq_buf = [Buffer::<128>::from(alt)];
+        for _ in 0..100 {
+            let mut inputs = HashMap::new();
+            inputs.insert(0, Input::new(&nyq_buf, 1));
+            lpf_nyq.process(&mut inputs, &mut out);
+        }
+        assert!(
+            out[0][127].abs() < 1e-3,
+            "LPF should reject Nyquist, got {}",
+            out[0][127]
+        );
+    }
+
+    #[test]
+    fn rlpf_modulated_cutoff_passes_dc_at_unity() {
+        let mut lpf = ResonantLowPassFilter::new().sr(44100).q(0.707);
+        <ResonantLowPassFilter as Node<128>>::send_msg(&mut lpf, Message::Index(0));
+        <ResonantLowPassFilter as Node<128>>::send_msg(&mut lpf, Message::Index(1));
+
+        let dc_buf = [Buffer::<128>::from([1.0; 128])];
+        let cut_buf = [Buffer::<128>::from([1000.0; 128])];
+        let mut out = [Buffer::<128>::SILENT];
+
+        for _ in 0..100 {
+            let mut inputs = HashMap::new();
+            inputs.insert(0, Input::new(&dc_buf, 1));
+            inputs.insert(1, Input::new(&cut_buf, 1));
+            lpf.process(&mut inputs, &mut out);
+        }
+        assert!(
+            (out[0][127] - 1.0).abs() < 1e-3,
+            "Modulated LPF should pass DC at unity gain, got {}",
+            out[0][127]
+        );
     }
 }
