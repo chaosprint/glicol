@@ -517,6 +517,8 @@ impl<'ast> Node<'ast> for Seq<'ast> {
         // to do, more than a symbol
         // should be an event that contains time and note
         let compounds = paras.into_inner();
+        // the Sequencer node reads event times as fractions of the bar
+        let steps = compounds.len().max(1) as f32;
 
         let events = compounds
             .enumerate()
@@ -534,7 +536,7 @@ impl<'ast> Node<'ast> for Seq<'ast> {
                             .next()
                             .ok_or_else(|| e_span.to_err_with_positives(positives))?;
 
-                        let time = relative_time_sub + i as f32;
+                        let time = (relative_time_sub + i as f32) / steps;
 
                         match_or_return_err!(e,
                             Rule::integer => {
