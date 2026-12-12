@@ -50,7 +50,16 @@ impl<const N: usize> Node<N> for ResonantHighPassFilter {
         match inputs.len() {
             1 => {
                 let main_input = inputs.values_mut().next().unwrap();
-                let theta_c = 2.0 * std::f32::consts::PI * self.cutoff / self.sr as f32;
+                // Clamp to [0, Nyquist*(1-1e-4)]: at exactly Nyquist the
+                // poles sit on the unit circle (z=-1) and blow up at low
+                // q; the backoff keeps them inside. !(c > 0) also sends
+                // NaN/negative cutoffs to 0. Identity for 0 < c <= ceiling.
+                let c = if !(self.cutoff > 0.0) {
+                    0.0
+                } else {
+                    self.cutoff.min((self.sr as f32 / 2.0) * (1.0 - 1e-4))
+                };
+                let theta_c = 2.0 * std::f32::consts::PI * c / self.sr as f32;
                 let d = 1.0 / self.q;
                 let beta = 0.5 * (1.0 - d * theta_c.sin() / 2.0) / (1.0 + d * theta_c.sin() / 2.0);
                 let gama = (0.5 + beta) * theta_c.cos();
@@ -72,8 +81,12 @@ impl<const N: usize> Node<N> for ResonantHighPassFilter {
                 let main_input = &inputs[&self.input_order[0]]; // can panic if there is no id
                 let ref_input = &inputs[&self.input_order[1]]; // can panic if there is no id
 
-                let theta_c =
-                    2.0 * std::f32::consts::PI * ref_input.buffers()[0][0] / self.sr as f32;
+                let c = if !(ref_input.buffers()[0][0] > 0.0) {
+                    0.0
+                } else {
+                    ref_input.buffers()[0][0].min((self.sr as f32 / 2.0) * (1.0 - 1e-4))
+                };
+                let theta_c = 2.0 * std::f32::consts::PI * c / self.sr as f32;
                 let d = 1.0 / self.q;
                 let beta = 0.5 * (1.0 - d * theta_c.sin() / 2.0) / (1.0 + d * theta_c.sin() / 2.0);
                 let gama = (0.5 + beta) * theta_c.cos();
